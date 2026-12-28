@@ -9,7 +9,12 @@ struct PowerSnapshot: Equatable {
     var isCharging: Bool
     var timeToEmptyMinutes: Int?
     var isLidClosed: Bool
+    var clamshellCausesSleep: Bool
     var isKernelSleepDisabled: Bool
+
+    var shouldSleepWhenGuardEnds: Bool {
+        clamshellCausesSleep || (isLidClosed && !isOnACPower)
+    }
 
     static let initial = PowerSnapshot(
         hasBattery: true,
@@ -18,6 +23,7 @@ struct PowerSnapshot: Equatable {
         isCharging: false,
         timeToEmptyMinutes: nil,
         isLidClosed: false,
+        clamshellCausesSleep: false,
         isKernelSleepDisabled: false
     )
 }
@@ -89,7 +95,7 @@ final class PowerMonitor {
             }
         }
 
-        let (lidClosed, sleepDisabled) = readRootDomainFlags()
+        let flags = readRootDomainFlags()
 
         return PowerSnapshot(
             hasBattery: hasBattery,
@@ -97,19 +103,21 @@ final class PowerMonitor {
             isOnACPower: isOnAC,
             isCharging: isCharging,
             timeToEmptyMinutes: timeToEmpty,
-            isLidClosed: lidClosed,
-            isKernelSleepDisabled: sleepDisabled
+            isLidClosed: flags.lidClosed,
+            clamshellCausesSleep: flags.clamshellCausesSleep,
+            isKernelSleepDisabled: flags.sleepDisabled
         )
     }
 
-    private func readRootDomainFlags() -> (lidClosed: Bool, sleepDisabled: Bool) {
+    private func readRootDomainFlags() -> (lidClosed: Bool, clamshellCausesSleep: Bool, sleepDisabled: Bool) {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard service != IO_OBJECT_NULL else {
-            return (false, false)
+            return (false, false, false)
         }
         defer { IOObjectRelease(service) }
 
         var lidClosed = false
+        var clamshellCausesSleep = false
         var sleepDisabled = false
 
         if let prop = IORegistryEntryCreateCFProperty(
@@ -123,6 +131,15 @@ final class PowerMonitor {
 
         if let prop = IORegistryEntryCreateCFProperty(
             service,
+            "AppleClamshellCausesSleep" as CFString,
+            kCFAllocatorDefault,
+            0
+        )?.takeRetainedValue() as? Bool {
+            clamshellCausesSleep = prop
+        }
+
+        if let prop = IORegistryEntryCreateCFProperty(
+            service,
             "SleepDisabled" as CFString,
             kCFAllocatorDefault,
             0
@@ -130,6 +147,6 @@ final class PowerMonitor {
             sleepDisabled = prop
         }
 
-        return (lidClosed, sleepDisabled)
+        return (lidClosed, clamshellCausesSleep, sleepDisabled)
     }
 }

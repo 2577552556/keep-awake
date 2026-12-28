@@ -19,6 +19,9 @@ final class KeepAwakeEngine: ObservableObject {
     @Published var allowLidClosed: Bool {
         didSet {
             UserDefaults.standard.set(allowLidClosed, forKey: Keys.allowLidClosed)
+            if !allowLidClosed {
+                pendingActivateAfterApproval = false
+            }
             if isActive && !isInternalSync {
                 handleAllowLidClosedChangedWhileActive()
             }
@@ -95,11 +98,15 @@ final class KeepAwakeEngine: ObservableObject {
     @Published private(set) var endDate: Date? = nil
     @Published private(set) var remainingSeconds: Int? = nil
     @Published private(set) var power: PowerSnapshot = .initial
-    @Published private(set) var isHelperAuthorized: Bool = false
-    @Published private(set) var isBusyAuthorizing: Bool = false
+    @Published private(set) var daemonState: DaemonAuthState = .notRegistered
+    @Published private(set) var pendingActivateAfterApproval: Bool = false
     @Published var statusNotice: String? = nil
     @Published var warningMessage: String? = nil
     @Published var showCustomDuration: Bool = false
+
+    var isHelperAuthorized: Bool {
+        daemonState == .ready
+    }
 
     var onMenuBarNeedsUpdate: (() -> Void)?
 
@@ -141,7 +148,7 @@ final class KeepAwakeEngine: ObservableObject {
 
         refreshLaunchAtLoginState()
         self.power = PowerMonitor.shared.readSnapshot()
-        self.isHelperAuthorized = HelperManager.shared.checkAuthorized()
+        self.daemonState = HelperManager.shared.currentAuthState()
 
         PowerMonitor.shared.onPowerChanged = { [weak self] in
             self?.handleTick()
@@ -158,7 +165,9 @@ final class KeepAwakeEngine: ObservableObject {
 
         requestNotificationsIfBundled()
         startMonitorTimer()
-        checkExternalAutoStopRecord()
+        if daemonState == .ready {
+            checkExternalAutoStopRecord()
+        }
     }
 
     // MARK: - Public Controls
@@ -193,54 +202,48 @@ final class KeepAwakeEngine: ObservableObject {
         statusNotice = nil
         power = PowerMonitor.shared.readSnapshot()
 
-        // Guard against immediate battery-floor trigger when unplugged
         if useBatteryLimit && power.hasBattery && !power.isOnACPower && power.batteryPercentage <= minBatteryPercent {
             warningMessage = "当前正在使用电池（\(power.batteryPercentage)%），已低于或等于设定的停止电量（\(minBatteryPercent)%）。请调低电量阈值、关闭电量限制，或接上电源后再开启。"
             return
         }
 
-        isHelperAuthorized = HelperManager.shared.checkAuthorized()
+        daemonState = HelperManager.shared.currentAuthState()
 
-        if allowLidClosed && !isHelperAuthorized {
-            // Prompt one-time authorization, then automatically start
-            authorizeHelperAndThen { [weak self] success in
-                guard let self = self, success else { return }
-                self.activateSession()
-            }
+        if allowLidClosed && daemonState != .ready {
+            pendingActivateAfterApproval = true
+            requestDaemonApprovalFlow()
             return
         }
 
+        pendingActivateAfterApproval = false
         activateSession()
     }
 
     func authorizeHelperOnly() {
         warningMessage = nil
-        authorizeHelperAndThen { [weak self] success in
-            if success {
-                self?.statusNotice = "合盖防休眠组件授权完成，之后开启无需再次输入密码。"
-            }
-        }
+        statusNotice = nil
+        requestDaemonApprovalFlow()
+    }
+
+    func openLoginItemsSettings() {
+        HelperManager.shared.openSystemSettingsLoginItems()
     }
 
     func uninstallHelper() {
+        pendingActivateAfterApproval = false
         if isActive {
             stop(reason: .manual)
         }
-        isBusyAuthorizing = true
         warningMessage = nil
-        HelperManager.shared.uninstallHelper { [weak self] result in
-            guard let self = self else { return }
-            self.isBusyAuthorizing = false
-            self.isHelperAuthorized = HelperManager.shared.checkAuthorized()
-            self.power = PowerMonitor.shared.readSnapshot()
-            switch result {
-            case .success:
-                self.statusNotice = "已卸载合盖防休眠特权组件，并恢复系统默认睡眠设置。"
-            case .failure(let err):
-                self.warningMessage = err.localizedDescription
-            }
-            self.onMenuBarNeedsUpdate?()
+        switch HelperManager.shared.unregisterDaemon() {
+        case .success:
+            daemonState = HelperManager.shared.currentAuthState()
+            power = PowerMonitor.shared.readSnapshot()
+            statusNotice = "已取消合盖后台服务注册，并恢复系统默认睡眠策略。"
+        case .failure(let err):
+            warningMessage = err.localizedDescription
         }
+        onMenuBarNeedsUpdate?()
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -265,6 +268,7 @@ final class KeepAwakeEngine: ObservableObject {
     }
 
     func stop(reason: StopReason) {
+        pendingActivateAfterApproval = false
         let wasActive = isActive
         let shouldAutoSleepClosedLid: Bool
         switch reason {
@@ -277,7 +281,7 @@ final class KeepAwakeEngine: ObservableObject {
         releaseIOPMAssertion()
         endProcessActivity()
 
-        if lidProtectionActive || isHelperAuthorized {
+        if lidProtectionActive || daemonState == .ready {
             HelperManager.shared.stopSession(allowAutoSleepIfLidClosed: shouldAutoSleepClosedLid)
         }
 
@@ -316,7 +320,7 @@ final class KeepAwakeEngine: ObservableObject {
     func handleAppTermination() {
         if isActive || lidProtectionActive {
             stop(reason: .appTerminating)
-        } else if isHelperAuthorized && power.isKernelSleepDisabled {
+        } else if daemonState == .ready && power.isKernelSleepDisabled {
             HelperManager.shared.stopSession(allowAutoSleepIfLidClosed: false)
         }
     }
@@ -362,7 +366,33 @@ final class KeepAwakeEngine: ObservableObject {
 
     // MARK: - Internal Session Activation & Sync
 
-    private func activateSession() {
+    private func requestDaemonApprovalFlow() {
+        switch HelperManager.shared.registerAndRequestApproval() {
+        case .success(let newState):
+            daemonState = newState
+            switch newState {
+            case .ready:
+                if pendingActivateAfterApproval {
+                    pendingActivateAfterApproval = false
+                    activateSession()
+                } else {
+                    statusNotice = "合盖后台服务已就绪。"
+                }
+            case .startingDaemon:
+                statusNotice = "后台服务正在启动中，完成后将自动生效..."
+            case .requiresApproval:
+                statusNotice = "已打开「系统设置 → 登录项与扩展」，请在「允许在后台运行」中开启「不眠守护」（支持当前账号指纹 Touch ID），开启后将自动生效。"
+            case .notRegistered:
+                break
+            }
+        case .failure(let err):
+            pendingActivateAfterApproval = false
+            warningMessage = err.localizedDescription
+        }
+        onMenuBarNeedsUpdate?()
+    }
+
+    private func activateSession(notifyAutoActivated: Bool = false) {
         let now = Date()
         startDate = now
         if useDurationLimit {
@@ -377,7 +407,7 @@ final class KeepAwakeEngine: ObservableObject {
         acquireIOPMAssertion()
         beginProcessActivity()
 
-        if allowLidClosed && isHelperAuthorized {
+        if allowLidClosed && daemonState == .ready {
             let deadlineEpoch = endDate.map { Int($0.timeIntervalSince1970) } ?? 0
             let minBatt = useBatteryLimit ? minBatteryPercent : 0
             let ok = HelperManager.shared.startOrUpdateSession(
@@ -387,7 +417,7 @@ final class KeepAwakeEngine: ObservableObject {
             )
             lidProtectionActive = ok
             if !ok {
-                warningMessage = "合盖防休眠启动失败，当前仅生效「熄屏不休眠」。请重新授权合盖组件。"
+                warningMessage = "合盖守护连接未响应，当前仅生效「熄屏不休眠」。请稍候重试。"
             }
         } else {
             lidProtectionActive = false
@@ -395,6 +425,13 @@ final class KeepAwakeEngine: ObservableObject {
 
         isActive = true
         power = PowerMonitor.shared.readSnapshot()
+
+        if notifyAutoActivated && lidProtectionActive {
+            let msg = "指纹授权已完成，已自动开启熄屏与合盖防休眠守护。"
+            statusNotice = msg
+            sendNotification(title: "不眠守护已开启", body: msg)
+        }
+
         onMenuBarNeedsUpdate?()
     }
 
@@ -415,20 +452,11 @@ final class KeepAwakeEngine: ObservableObject {
     private func handleAllowLidClosedChangedWhileActive() {
         guard isActive else { return }
         if allowLidClosed {
-            isHelperAuthorized = HelperManager.shared.checkAuthorized()
-            if isHelperAuthorized {
+            daemonState = HelperManager.shared.currentAuthState()
+            if daemonState == .ready {
                 syncHelperWatchdog(isStart: true)
             } else {
-                authorizeHelperAndThen { [weak self] success in
-                    guard let self = self else { return }
-                    if success && self.isActive {
-                        self.syncHelperWatchdog(isStart: true)
-                    } else {
-                        self.isInternalSync = true
-                        self.allowLidClosed = false
-                        self.isInternalSync = false
-                    }
-                }
+                requestDaemonApprovalFlow()
             }
         } else {
             HelperManager.shared.stopSession(allowAutoSleepIfLidClosed: false)
@@ -439,7 +467,7 @@ final class KeepAwakeEngine: ObservableObject {
     }
 
     private func syncHelperWatchdog(isStart: Bool = false) {
-        guard isActive, allowLidClosed, isHelperAuthorized else { return }
+        guard isActive, allowLidClosed, daemonState == .ready else { return }
         let deadlineEpoch = endDate.map { Int($0.timeIntervalSince1970) } ?? 0
         let minBatt = useBatteryLimit ? minBatteryPercent : 0
         let ok = HelperManager.shared.startOrUpdateSession(
@@ -449,29 +477,6 @@ final class KeepAwakeEngine: ObservableObject {
         )
         lidProtectionActive = ok
         power = PowerMonitor.shared.readSnapshot()
-    }
-
-    private func authorizeHelperAndThen(completion: @escaping (Bool) -> Void) {
-        guard !isBusyAuthorizing else { return }
-        isBusyAuthorizing = true
-        HelperManager.shared.installHelper { [weak self] result in
-            guard let self = self else { return }
-            self.isBusyAuthorizing = false
-            self.isHelperAuthorized = HelperManager.shared.checkAuthorized()
-            switch result {
-            case .success:
-                if self.isHelperAuthorized {
-                    completion(true)
-                } else {
-                    self.warningMessage = "授权完成但未能验证特权组件状态，请确认当前账户属于管理员（admin）组。"
-                    completion(false)
-                }
-            case .failure(let err):
-                self.warningMessage = err.localizedDescription
-                completion(false)
-            }
-            self.onMenuBarNeedsUpdate?()
-        }
     }
 
     // MARK: - Monitoring Loop
@@ -485,7 +490,10 @@ final class KeepAwakeEngine: ObservableObject {
     }
 
     private func handleSystemDidWake() {
-        checkExternalAutoStopRecord()
+        daemonState = HelperManager.shared.currentAuthState()
+        if daemonState == .ready {
+            checkExternalAutoStopRecord()
+        }
         handleTick()
     }
 
@@ -516,6 +524,26 @@ final class KeepAwakeEngine: ObservableObject {
 
     private func handleTick() {
         power = PowerMonitor.shared.readSnapshot()
+        let prevState = daemonState
+        let newState = HelperManager.shared.currentAuthState()
+        if newState != prevState {
+            daemonState = newState
+        }
+
+        // Automatically complete activation as soon as user approves with Touch ID in System Settings!
+        if newState == .ready {
+            if pendingActivateAfterApproval && !isActive {
+                pendingActivateAfterApproval = false
+                if !(useBatteryLimit && power.hasBattery && !power.isOnACPower && power.batteryPercentage <= minBatteryPercent) {
+                    activateSession(notifyAutoActivated: true)
+                    return
+                }
+            } else if isActive && allowLidClosed && !lidProtectionActive {
+                syncHelperWatchdog(isStart: true)
+                statusNotice = "指纹授权已完成，合盖防休眠保护已激活。"
+                onMenuBarNeedsUpdate?()
+            }
+        }
 
         if !isActive {
             return
@@ -535,25 +563,21 @@ final class KeepAwakeEngine: ObservableObject {
     private func evaluateStopConditions() {
         guard isActive else { return }
 
-        // 1. Check external root watchdog stop record first
         if lidProtectionActive && !power.isKernelSleepDisabled {
             checkExternalAutoStopRecord()
             if !isActive { return }
         }
 
-        // 2. Check duration deadline
         if useDurationLimit, let end = endDate, Date() >= end {
             stop(reason: .durationReached)
             return
         }
 
-        // 3. Check battery threshold when running on Battery Power
         if useBatteryLimit && power.hasBattery && !power.isOnACPower && power.batteryPercentage <= minBatteryPercent {
             stop(reason: .batteryReached(power.batteryPercentage))
             return
         }
 
-        // 4. Optional: follow Orca lifecycle
         if followOrcaProcess && !isOrcaRunning() {
             stop(reason: .orcaExited)
             return

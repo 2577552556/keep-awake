@@ -4,12 +4,30 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_DIR="${INSTALL_DIR:-/Applications/KeepAwake.app}"
 CLI_LINK_DIR="${HOME}/.local/bin"
+ARCH="$(uname -m)"
 
 echo "==> Preparing bundle directory: $INSTALL_DIR"
-mkdir -p "$INSTALL_DIR/Contents/MacOS" "$INSTALL_DIR/Contents/Resources"
+mkdir -p \
+  "$INSTALL_DIR/Contents/MacOS" \
+  "$INSTALL_DIR/Contents/Resources" \
+  "$INSTALL_DIR/Contents/Library/LaunchDaemons"
 
-ARCH="$(uname -m)"
-echo "==> Compiling KeepAwake (Swift native ${ARCH})..."
+# Remove obsolete legacy scripts if upgrading from v1.0.0
+rm -f \
+  "$INSTALL_DIR/Contents/Resources/keepawake-helper.sh" \
+  "$INSTALL_DIR/Contents/Resources/install-helper.sh" \
+  "$INSTALL_DIR/Contents/Resources/uninstall-helper.sh"
+
+echo "==> Compiling KeepAwakeDaemon (Swift native ${ARCH})..."
+swiftc -O -swift-version 5 \
+  -target "${ARCH}-apple-macos13.0" \
+  -framework Foundation \
+  -framework IOKit \
+  "$SCRIPT_DIR/Sources/PowerMonitor.swift" \
+  "$SCRIPT_DIR/Sources/KeepAwakeDaemon.swift" \
+  -o "$INSTALL_DIR/Contents/MacOS/KeepAwakeDaemon"
+
+echo "==> Compiling KeepAwake GUI & CLI (Swift native ${ARCH})..."
 swiftc -O -swift-version 5 \
   -target "${ARCH}-apple-macos13.0" \
   -framework Cocoa \
@@ -24,15 +42,12 @@ swiftc -O -swift-version 5 \
   "$SCRIPT_DIR/Sources/main.swift" \
   -o "$INSTALL_DIR/Contents/MacOS/KeepAwake"
 
-echo "==> Copying Info.plist and privileged helper scripts..."
+echo "==> Copying Info.plist and SMAppService LaunchDaemon plist..."
 cp -f "$SCRIPT_DIR/Info.plist" "$INSTALL_DIR/Contents/Info.plist"
-cp -f "$SCRIPT_DIR/Resources/keepawake-helper.sh" "$INSTALL_DIR/Contents/Resources/keepawake-helper.sh"
-cp -f "$SCRIPT_DIR/Resources/install-helper.sh" "$INSTALL_DIR/Contents/Resources/install-helper.sh"
-cp -f "$SCRIPT_DIR/Resources/uninstall-helper.sh" "$INSTALL_DIR/Contents/Resources/uninstall-helper.sh"
-chmod 0755 \
-  "$INSTALL_DIR/Contents/Resources/keepawake-helper.sh" \
-  "$INSTALL_DIR/Contents/Resources/install-helper.sh" \
-  "$INSTALL_DIR/Contents/Resources/uninstall-helper.sh"
+cp -f \
+  "$SCRIPT_DIR/Resources/com.orca.keepawake.daemon.plist" \
+  "$INSTALL_DIR/Contents/Library/LaunchDaemons/com.orca.keepawake.daemon.plist"
+chmod 0644 "$INSTALL_DIR/Contents/Library/LaunchDaemons/com.orca.keepawake.daemon.plist"
 
 echo "==> Generating Retina AppIcon.icns..."
 TMP_WORK="$(mktemp -d)"
@@ -50,8 +65,31 @@ for sz in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET_DIR" -o "$INSTALL_DIR/Contents/Resources/AppIcon.icns"
 
-echo "==> Signing application bundle..."
-codesign --force --deep --sign - "$INSTALL_DIR"
+echo "==> Signing nested helper daemon and outer app bundle..."
+codesign --force --sign - -i com.orca.keepawake.daemon "$INSTALL_DIR/Contents/MacOS/KeepAwakeDaemon"
+codesign --force --sign - -i com.orca.keepawake "$INSTALL_DIR"
+
+# Register with LaunchServices so System Settings -> Login Items displays display name & icon immediately
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -x "$LSREG" ]; then
+  "$LSREG" -f "$INSTALL_DIR" >/dev/null 2>&1 || true
+fi
+
+# Seamlessly reload running daemon if already approved and active
+if [ -S "/var/run/com.orca.keepawake.sock" ]; then
+  python3 -c '
+import socket
+try:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(1.0)
+    s.connect("/var/run/com.orca.keepawake.sock")
+    s.sendall(b"RESTART\n")
+    s.recv(64)
+    s.close()
+except Exception:
+    pass
+' >/dev/null 2>&1 || true
+fi
 
 mkdir -p "$CLI_LINK_DIR"
 ln -sf "$INSTALL_DIR/Contents/MacOS/KeepAwake" "$CLI_LINK_DIR/keepawake"

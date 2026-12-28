@@ -266,13 +266,20 @@ private func handleCLIIfRequested() -> Bool {
 
     case "status":
         let snap = PowerMonitor.shared.readSnapshot()
-        let auth = HelperManager.shared.checkAuthorized()
+        let daemonState = HelperManager.shared.currentAuthState()
+        let authDesc: String
+        switch daemonState {
+        case .ready: authDesc = "已就绪 (SMAppService 已开启且守护在线)"
+        case .startingDaemon: authDesc = "已授权 (后台服务启动中)"
+        case .requiresApproval: authDesc = "待在「系统设置 -> 允许在后台运行」用指纹开启"
+        case .notRegistered: authDesc = "未注册 (首次开启将跳转系统设置指纹授权)"
+        }
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.orca.keepawake").isEmpty
         print("应用运行中: \(running ? "是" : "否")")
         print("供电模式:   \(snap.isOnACPower ? "电源供电" : "电池供电") (\(snap.batteryPercentage)%)")
         print("合盖传感器: \(snap.isLidClosed ? "已合盖" : "未合盖")")
         print("合盖防休眠: \(snap.isKernelSleepDisabled ? "已激活 (SleepDisabled=Yes)" : "未激活 (正常休眠)")")
-        print("特权守护:   \(auth ? "已授权" : "未授权")")
+        print("后台服务:   \(authDesc)")
         return true
 
     case "stop":

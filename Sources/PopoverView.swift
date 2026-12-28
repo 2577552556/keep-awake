@@ -41,7 +41,6 @@ struct PopoverView: View {
 
             Spacer()
 
-            // Live power & battery pill
             HStack(spacing: 4) {
                 Image(systemName: powerIconName)
                     .font(.system(size: 11, weight: .medium))
@@ -67,7 +66,7 @@ struct PopoverView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center) {
                 Circle()
-                    .fill(engine.isActive ? Color.green : Color.secondary.opacity(0.45))
+                    .fill(engine.isActive ? Color.green : (engine.pendingActivateAfterApproval ? Color.orange : Color.secondary.opacity(0.45)))
                     .frame(width: 9, height: 9)
                     .shadow(color: engine.isActive ? Color.green.opacity(0.7) : .clear, radius: 4)
 
@@ -115,30 +114,62 @@ struct PopoverView: View {
                     .foregroundColor(.secondary)
             }
 
-            Button(action: {
-                engine.toggle()
-            }) {
-                HStack(spacing: 6) {
-                    if engine.isBusyAuthorizing {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("等待系统授权...")
-                            .font(.system(size: 13, weight: .semibold))
-                    } else {
-                        Image(systemName: engine.isActive ? "stop.fill" : "play.fill")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(engine.isActive ? "停止防休眠守护" : "立即开启防休眠守护")
-                            .font(.system(size: 13, weight: .semibold))
+            if engine.pendingActivateAfterApproval && engine.daemonState != .ready {
+                HStack(spacing: 8) {
+                    Button(action: {
+                        engine.openLoginItemsSettings()
+                    }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "touchid")
+                                .font(.system(size: 12, weight: .bold))
+                            Text("在系统设置中用指纹开启「不眠守护」")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .foregroundColor(.white)
+                        .background(Color.accentColor)
+                        .cornerRadius(8)
                     }
+                    .buttonStyle(.plain)
+
+                    Button(action: {
+                        engine.stop(reason: .manual)
+                    }) {
+                        Text("取消")
+                            .font(.system(size: 12))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color.primary.opacity(0.08))
+                            .cornerRadius(8)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .foregroundColor(.white)
-                .background(engine.isActive ? Color.red.opacity(0.88) : Color.accentColor)
-                .cornerRadius(8)
+            } else {
+                Button(action: {
+                    engine.toggle()
+                }) {
+                    HStack(spacing: 6) {
+                        if engine.daemonState == .startingDaemon {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("后台服务启动中...")
+                                .font(.system(size: 13, weight: .semibold))
+                        } else {
+                            Image(systemName: engine.isActive ? "stop.fill" : "play.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(engine.isActive ? "停止防休眠守护" : "立即开启防休眠守护")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .foregroundColor(.white)
+                    .background(engine.isActive ? Color.red.opacity(0.88) : Color.accentColor)
+                    .cornerRadius(8)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .disabled(engine.isBusyAuthorizing)
         }
         .padding(12)
         .background(
@@ -177,8 +208,8 @@ struct PopoverView: View {
             .cornerRadius(8)
         } else if let notice = engine.statusNotice {
             HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(.green)
+                Image(systemName: engine.daemonState == .requiresApproval ? "touchid" : "checkmark.circle.fill")
+                    .foregroundColor(engine.daemonState == .requiresApproval ? .accentColor : .green)
                     .font(.system(size: 12))
                 Text(notice)
                     .font(.system(size: 11))
@@ -226,21 +257,37 @@ struct PopoverView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("合盖时继续运行（Clamshell）")
                         .font(.system(size: 12))
-                    if engine.isHelperAuthorized {
-                        Text("已授权特权守护 · 含崩溃与低电量自动恢复保护")
+
+                    switch engine.daemonState {
+                    case .ready:
+                        Text("✓ 已就绪 · 免密秒开（含崩溃与低电量自动恢复保护）")
+                            .font(.system(size: 10))
+                            .foregroundColor(.green)
+                    case .startingDaemon:
+                        Text("后台守护服务正在启动...")
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
-                    } else {
+                    case .requiresApproval:
                         HStack(spacing: 6) {
-                            Text("首次开启需 Touch ID / 密码授权一次")
+                            Text("待在「系统设置 → 允许在后台运行」用指纹开启")
                                 .font(.system(size: 10))
                                 .foregroundColor(.orange)
-                            Button("立即授权") {
+                            Button("打开设置") {
+                                engine.openLoginItemsSettings()
+                            }
+                            .font(.system(size: 10, weight: .semibold))
+                            .buttonStyle(.link)
+                        }
+                    case .notRegistered:
+                        HStack(spacing: 6) {
+                            Text("首次使用在系统设置中用当前账户指纹授权")
+                                .font(.system(size: 10))
+                                .foregroundColor(.orange)
+                            Button("指纹授权") {
                                 engine.authorizeHelperOnly()
                             }
                             .font(.system(size: 10, weight: .semibold))
                             .buttonStyle(.link)
-                            .disabled(engine.isBusyAuthorizing)
                         }
                     }
                 }
@@ -421,12 +468,15 @@ struct PopoverView: View {
                 Spacer()
 
                 Menu {
-                    if engine.isHelperAuthorized {
-                        Button("卸载合盖特权组件...") {
+                    Button("打开系统后台项设置...") {
+                        engine.openLoginItemsSettings()
+                    }
+                    if engine.daemonState != .notRegistered {
+                        Button("取消合盖后台服务授权") {
                             engine.uninstallHelper()
                         }
-                        Divider()
                     }
+                    Divider()
                     Button("退出不眠守护") {
                         engine.handleAppTermination()
                         NSApplication.shared.terminate(nil)
@@ -448,7 +498,13 @@ struct PopoverView: View {
     // MARK: - Helpers
 
     private var activeTitleText: String {
-        engine.isActive ? "正在守护运行中" : "当前未开启防休眠"
+        if engine.isActive {
+            return "正在守护运行中"
+        }
+        if engine.pendingActivateAfterApproval {
+            return "等待系统设置指纹开启后台服务"
+        }
+        return "当前未开启防休眠"
     }
 
     private var activeSummarySubtitle: String {

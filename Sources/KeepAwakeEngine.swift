@@ -327,6 +327,16 @@ final class KeepAwakeEngine: ObservableObject {
 
     // MARK: - Menu Bar Formatting
 
+    var menuBarTitleText: String {
+        if !isActive {
+            return pendingActivateAfterApproval ? "不眠 · 待授权" : "不眠"
+        }
+        guard showStatusInMenuBar, let badge = menuBarBadgeText else {
+            return "不眠 · 运行中"
+        }
+        return "不眠 · \(badge)"
+    }
+
     var menuBarBadgeText: String? {
         guard isActive, showStatusInMenuBar else { return nil }
         var parts: [String] = []
@@ -337,9 +347,9 @@ final class KeepAwakeEngine: ObservableObject {
             parts.append("≥\(minBatteryPercent)%")
         }
         if parts.isEmpty {
-            return lidProtectionActive ? "合盖" : "常亮"
+            return lidProtectionActive ? "合盖" : "熄屏"
         }
-        return parts.joined(separator: "·")
+        return parts.joined(separator: " · ")
     }
 
     static func formatCompactCountdown(_ totalSeconds: Int) -> String {

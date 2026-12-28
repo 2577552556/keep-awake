@@ -39,8 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupPopover() {
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 368, height: 520)
-        popover.contentViewController = NSHostingController(rootView: PopoverView(engine: engine))
+        let hostingController = NSHostingController(rootView: PopoverView(engine: engine))
+        hostingController.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = hostingController
     }
 
     private func setupStatusItem() {
@@ -49,7 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.target = self
             button.action = #selector(handleStatusItemClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.imagePosition = .imageLeading
+            button.image = nil
+            button.imagePosition = .noImage
         }
     }
 
@@ -83,28 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusButtonAppearance() {
         guard let button = statusItem?.button else { return }
-        let symbolName: String
-        if engine.isActive {
-            symbolName = engine.lidProtectionActive ? "bolt.shield.fill" : "cup.and.saucer.fill"
-        } else {
-            symbolName = "cup.and.saucer"
-        }
-
-        let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: engine.isActive ? .semibold : .regular)
-        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "不眠守护")?.withSymbolConfiguration(config) {
-            img.isTemplate = true
-            button.image = img
-        }
-
-        if let badge = engine.menuBarBadgeText {
-            button.title = " " + badge
-            button.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
-        } else {
-            button.title = ""
-        }
+        button.image = nil
+        button.imagePosition = .noImage
+        button.title = engine.menuBarTitleText
+        button.font = NSFont.monospacedDigitSystemFont(
+            ofSize: 12.5,
+            weight: engine.isActive ? .semibold : .regular
+        )
 
         button.toolTip = engine.isActive
-            ? "不眠守护：运行中（\(engine.lidProtectionActive ? "支持熄屏与合盖" : "支持熄屏")）"
+            ? "不眠守护：运行中（\(engine.lidProtectionActive ? "支持熄屏与合盖" : "仅支持熄屏")）"
             : "不眠守护：未开启（左键打开面板，右键快捷操作）"
     }
 
@@ -114,8 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
 
         let statusTitle = engine.isActive
-            ? "● 守护运行中（\(engine.lidProtectionActive ? "熄屏 + 合盖" : "仅熄屏")）"
-            : "○ 当前未开启防休眠"
+            ? "状态：运行中（\(engine.lidProtectionActive ? "熄屏 + 合盖" : "仅熄屏")）"
+            : "状态：未开启"
         let statusHeader = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
         statusHeader.isEnabled = false
         menu.addItem(statusHeader)

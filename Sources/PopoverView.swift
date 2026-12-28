@@ -1,3 +1,4 @@
+import Cocoa
 import SwiftUI
 
 struct PopoverView: View {
@@ -12,12 +13,12 @@ struct PopoverView: View {
         ("不限时", nil)
     ]
 
-    private let batteryPresets: [Int] = [15, 20, 30, 50]
+    private let batteryPresets: [Int?] = [nil, 15, 20, 30, 50]
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             headerBar
-            heroStatusCard
+            primaryStatusSection
             feedbackBanners
             modeSection
             durationSection
@@ -25,297 +26,244 @@ struct PopoverView: View {
             footerSection
         }
         .padding(14)
-        .frame(width: 368)
+        .frame(width: 356)
     }
 
-    // MARK: - Top Header
+    // MARK: - Header Bar (页眉)
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: engine.isActive ? "bolt.shield.fill" : "cup.and.saucer.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(engine.isActive ? .green : .secondary)
-
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("不眠守护")
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
 
             Spacer()
 
-            HStack(spacing: 4) {
-                Image(systemName: powerIconName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(powerIconColor)
-                if engine.power.hasBattery {
-                    Text("\(engine.power.isOnACPower ? "电源" : "电池") \(engine.power.batteryPercentage)%")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                } else {
-                    Text("电源供电")
-                        .font(.system(size: 11, weight: .medium))
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(Capsule())
+            Text(powerSummaryText)
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundColor(.secondary)
         }
+        .padding(.horizontal, 2)
     }
 
-    // MARK: - Hero Status Card
+    // MARK: - Primary Status & Main Action Button
 
-    private var heroStatusCard: some View {
+    private var primaryStatusSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center) {
-                Circle()
-                    .fill(engine.isActive ? Color.green : (engine.pendingActivateAfterApproval ? Color.orange : Color.secondary.opacity(0.45)))
-                    .frame(width: 9, height: 9)
-                    .shadow(color: engine.isActive ? Color.green.opacity(0.7) : .clear, radius: 4)
-
-                Text(activeTitleText)
-                    .font(.system(size: 13, weight: .semibold))
-
-                Spacer()
-
-                if engine.isActive {
-                    Text(engine.lidProtectionActive ? "熄屏 + 合盖" : "仅熄屏")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(engine.lidProtectionActive ? .green : .orange)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background((engine.lidProtectionActive ? Color.green : Color.orange).opacity(0.14))
-                        .clipShape(Capsule())
-                }
-            }
-
             if engine.isActive {
                 HStack(alignment: .firstTextBaseline) {
-                    if let rem = engine.remainingSeconds {
-                        Text(KeepAwakeEngine.formatDetailedCountdown(rem))
-                            .font(.system(size: 26, weight: .bold, design: .monospaced))
-                            .foregroundColor(.primary)
-                        if let end = engine.endDate {
-                            Text("至 \(Self.shortTimeFormatter.string(from: end))")
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
-                        }
-                    } else {
-                        Text("持续守护（不限时长）")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.primary)
-                    }
+                    Text(engine.lidProtectionActive ? "运行中 · 熄屏 + 合盖" : "运行中 · 仅熄屏")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.green)
+
                     Spacer()
+
+                    if let end = engine.endDate {
+                        Text("预计 \(Self.shortTimeFormatter.string(from: end)) 结束")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                if let rem = engine.remainingSeconds {
+                    Text(KeepAwakeEngine.formatDetailedCountdown(rem))
+                        .font(.system(size: 26, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundColor(.primary)
+                } else {
+                    Text("不限时长 · 持续守护")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(.primary)
                 }
 
                 Text(activeSummarySubtitle)
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
+                Text(engine.pendingActivateAfterApproval ? "等待系统设置开启后台运行权限" : "当前未开启防休眠")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(engine.pendingActivateAfterApproval ? .orange : .primary)
+
                 Text(inactiveSummarySubtitle)
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if engine.pendingActivateAfterApproval && engine.daemonState != .ready {
                 HStack(spacing: 8) {
-                    Button(action: {
+                    Button("打开系统设置完成授权") {
                         engine.openLoginItemsSettings()
-                    }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "touchid")
-                                .font(.system(size: 12, weight: .bold))
-                            Text("在系统设置中用指纹开启「不眠守护」")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .foregroundColor(.white)
-                        .background(Color.accentColor)
-                        .cornerRadius(8)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PrimaryActionButtonStyle(isDestructive: false))
 
-                    Button(action: {
+                    Button("取消") {
                         engine.stop(reason: .manual)
-                    }) {
-                        Text("取消")
-                            .font(.system(size: 12))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color.primary.opacity(0.08))
-                            .cornerRadius(8)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(CompactActionButtonStyle(verticalPadding: 8, horizontalPadding: 14, fontSize: 12.5))
                 }
             } else {
-                Button(action: {
+                Button(primaryActionTitle) {
                     engine.toggle()
-                }) {
-                    HStack(spacing: 6) {
-                        if engine.daemonState == .startingDaemon {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("后台服务启动中...")
-                                .font(.system(size: 13, weight: .semibold))
-                        } else {
-                            Image(systemName: engine.isActive ? "stop.fill" : "play.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text(engine.isActive ? "停止防休眠守护" : "立即开启防休眠守护")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .foregroundColor(.white)
-                    .background(engine.isActive ? Color.red.opacity(0.88) : Color.accentColor)
-                    .cornerRadius(8)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PrimaryActionButtonStyle(isDestructive: engine.isActive))
+                .disabled(engine.daemonState == .startingDaemon && engine.pendingActivateAfterApproval)
             }
         }
         .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: 11)
-                .fill(engine.isActive ? Color.green.opacity(0.08) : Color.primary.opacity(0.04))
+            RoundedRectangle(cornerRadius: 10)
+                .fill(engine.isActive ? Color.green.opacity(0.07) : Color.primary.opacity(0.035))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 11)
-                .stroke(engine.isActive ? Color.green.opacity(0.32) : Color.primary.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(engine.isActive ? Color.green.opacity(0.28) : Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
 
-    // MARK: - Notices & Warnings
+    // MARK: - Text Notices & Warnings
 
     @ViewBuilder
     private var feedbackBanners: some View {
         if let warn = engine.warningMessage {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-                    .font(.system(size: 12))
+            HStack(alignment: .center, spacing: 8) {
                 Text(warn)
                     .font(.system(size: 11))
                     .foregroundColor(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 2)
-                Button(action: { engine.warningMessage = nil }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                Button("关闭") {
+                    engine.warningMessage = nil
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CompactActionButtonStyle())
             }
-            .padding(9)
-            .background(Color.orange.opacity(0.13))
-            .cornerRadius(8)
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.orange.opacity(0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.orange.opacity(0.28), lineWidth: 1)
+            )
         } else if let notice = engine.statusNotice {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: engine.daemonState == .requiresApproval ? "touchid" : "checkmark.circle.fill")
-                    .foregroundColor(engine.daemonState == .requiresApproval ? .accentColor : .green)
-                    .font(.system(size: 12))
+            HStack(alignment: .center, spacing: 8) {
                 Text(notice)
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 2)
-                Button(action: { engine.statusNotice = nil }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                Button("关闭") {
+                    engine.statusNotice = nil
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CompactActionButtonStyle())
             }
-            .padding(9)
-            .background(Color.primary.opacity(0.05))
-            .cornerRadius(8)
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            )
         }
     }
 
-    // MARK: - Lid & Screen Mode Section
+    // MARK: - Mode Selection (纯文字 + 按钮)
 
     private var modeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("熄屏与合盖范围", systemImage: "laptopcomputer")
+            HStack(alignment: .firstTextBaseline) {
+                Text("守护范围")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Text("电源/电池均生效")
-                    .font(.system(size: 10))
+                Text("电源与电池均生效")
+                    .font(.system(size: 10.5))
                     .foregroundColor(.secondary)
             }
 
-            HStack {
-                Text("熄屏保持进程与 Wi-Fi 不断连")
-                    .font(.system(size: 12))
-                Spacer()
-                Text("始终启用")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.green)
+            HStack(spacing: 6) {
+                Button("仅熄屏") {
+                    engine.allowLidClosed = false
+                }
+                .buttonStyle(SelectableButtonStyle(isSelected: !engine.allowLidClosed))
+
+                Button("熄屏 + 合盖") {
+                    engine.allowLidClosed = true
+                }
+                .buttonStyle(SelectableButtonStyle(isSelected: engine.allowLidClosed))
             }
 
-            Divider()
-
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("合盖时继续运行（Clamshell）")
-                        .font(.system(size: 12))
-
-                    switch engine.daemonState {
-                    case .ready:
-                        Text("✓ 已就绪 · 免密秒开（含崩溃与低电量自动恢复保护）")
-                            .font(.system(size: 10))
-                            .foregroundColor(.green)
-                    case .startingDaemon:
-                        Text("后台守护服务正在启动...")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                    case .requiresApproval:
-                        HStack(spacing: 6) {
-                            Text("待在「系统设置 → 允许在后台运行」用指纹开启")
-                                .font(.system(size: 10))
-                                .foregroundColor(.orange)
-                            Button("打开设置") {
-                                engine.openLoginItemsSettings()
-                            }
-                            .font(.system(size: 10, weight: .semibold))
-                            .buttonStyle(.link)
+            if engine.allowLidClosed {
+                switch engine.daemonState {
+                case .ready:
+                    Text("后台服务已授权，支持合盖运行与低电量自动休眠")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                case .startingDaemon:
+                    Text("后台守护服务正在启动...")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                case .requiresApproval:
+                    HStack(spacing: 8) {
+                        Text("需在系统设置中开启「不眠守护」后台权限")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.orange)
+                        Spacer(minLength: 4)
+                        Button("打开设置") {
+                            engine.openLoginItemsSettings()
                         }
-                    case .notRegistered:
-                        HStack(spacing: 6) {
-                            Text("首次使用在系统设置中用当前账户指纹授权")
-                                .font(.system(size: 10))
-                                .foregroundColor(.orange)
-                            Button("指纹授权") {
-                                engine.authorizeHelperOnly()
-                            }
-                            .font(.system(size: 10, weight: .semibold))
-                            .buttonStyle(.link)
+                        .buttonStyle(CompactActionButtonStyle())
+                    }
+                case .notRegistered:
+                    HStack(spacing: 8) {
+                        Text("首次使用合盖模式需在系统设置中指纹授权")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.orange)
+                        Spacer(minLength: 4)
+                        Button("指纹授权") {
+                            engine.authorizeHelperOnly()
                         }
+                        .buttonStyle(CompactActionButtonStyle())
                     }
                 }
-                Spacer()
-                Toggle("", isOn: $engine.allowLidClosed)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+            } else {
+                Text("熄屏或锁屏时保持进程与网络不断连，合盖仍正常休眠")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
             }
         }
         .padding(10)
-        .background(Color.primary.opacity(0.035))
-        .cornerRadius(9)
+        .background(sectionBackground)
     }
 
-    // MARK: - Duration Limit Section
+    // MARK: - Duration Limit Section (纯文字 + 按钮)
 
     private var durationSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("持续时长", systemImage: "timer")
+            HStack(alignment: .center, spacing: 6) {
+                Text("持续时长")
                     .font(.system(size: 12, weight: .semibold))
+
                 Spacer()
-                Button(engine.showCustomDuration ? "收起自定义" : "自定义时长") {
-                    engine.showCustomDuration.toggle()
+
+                Text(engine.useDurationLimit ? formatDurationChinese(engine.durationMinutes) : "不限时")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+
+                Button(isShowingCustomDurationBar ? "收起" : "自定义") {
+                    if isShowingCustomDurationBar {
+                        engine.showCustomDuration = false
+                    } else {
+                        engine.useDurationLimit = true
+                        engine.showCustomDuration = true
+                    }
                 }
-                .font(.system(size: 11))
-                .buttonStyle(.link)
+                .buttonStyle(CompactActionButtonStyle())
             }
 
             let columns = [
@@ -326,185 +274,189 @@ struct PopoverView: View {
 
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(durationPresets, id: \.label) { preset in
-                    let selected = isPresetSelected(preset.minutes)
-                    Button(action: {
+                    Button(preset.label) {
                         selectDurationPreset(preset.minutes)
-                    }) {
-                        Text(preset.label)
-                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .foregroundColor(selected ? .white : .primary)
-                            .background(selected ? Color.accentColor : Color.primary.opacity(0.06))
-                            .cornerRadius(6)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SelectableButtonStyle(isSelected: isPresetSelected(preset.minutes)))
                 }
             }
 
-            if engine.showCustomDuration || (!isMatchingAnyStandardPreset && engine.useDurationLimit) {
-                HStack(spacing: 10) {
-                    Text("自定义：")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-
-                    Stepper(value: customHoursBinding, in: 0...72) {
-                        Text("\(engine.durationMinutes / 60) 小时")
-                            .font(.system(size: 11, design: .monospaced))
+            if isShowingCustomDurationBar {
+                HStack(spacing: 6) {
+                    Button("-1h") {
+                        adjustCustomDuration(by: -60)
                     }
-                    .controlSize(.small)
+                    .buttonStyle(CompactActionButtonStyle())
+                    .disabled(engine.durationMinutes <= 5)
 
-                    Stepper(value: customMinutesBinding, in: 0...59, step: 5) {
-                        Text("\(engine.durationMinutes % 60) 分")
-                            .font(.system(size: 11, design: .monospaced))
+                    Button("-5m") {
+                        adjustCustomDuration(by: -5)
                     }
-                    .controlSize(.small)
+                    .buttonStyle(CompactActionButtonStyle())
+                    .disabled(engine.durationMinutes <= 5)
+
+                    Text(formattedCustomHoursMinutes)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity)
+
+                    Button("+5m") {
+                        adjustCustomDuration(by: 5)
+                    }
+                    .buttonStyle(CompactActionButtonStyle())
+                    .disabled(engine.durationMinutes >= 72 * 60)
+
+                    Button("+1h") {
+                        adjustCustomDuration(by: 60)
+                    }
+                    .buttonStyle(CompactActionButtonStyle())
+                    .disabled(engine.durationMinutes >= 72 * 60)
                 }
                 .padding(.top, 2)
             }
         }
         .padding(10)
-        .background(Color.primary.opacity(0.035))
-        .cornerRadius(9)
+        .background(sectionBackground)
     }
 
-    // MARK: - Battery Floor Section
+    // MARK: - Battery Floor Section (纯文字 + 按钮，无滑块图表)
 
     private var batterySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("电量下限保护", systemImage: "battery.50")
+            HStack(alignment: .center, spacing: 6) {
+                Text("电量下限")
                     .font(.system(size: 12, weight: .semibold))
+
                 Spacer()
+
                 if engine.useBatteryLimit {
+                    Button("-5%") {
+                        engine.minBatteryPercent = max(5, engine.minBatteryPercent - 5)
+                    }
+                    .buttonStyle(CompactActionButtonStyle())
+                    .disabled(engine.minBatteryPercent <= 5)
+
                     Text("≤ \(engine.minBatteryPercent)% 停止")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.accentColor)
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundColor(.primary)
+
+                    Button("+5%") {
+                        engine.minBatteryPercent = min(90, engine.minBatteryPercent + 5)
+                    }
+                    .buttonStyle(CompactActionButtonStyle())
+                    .disabled(engine.minBatteryPercent >= 90)
                 } else {
-                    Text("已关闭")
+                    Text("不限电量")
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                 }
-                Toggle("", isOn: $engine.useBatteryLimit)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(batteryPresets, id: \.self) { preset in
+                    let label = preset.map { "\($0)%" } ?? "不限"
+                    let selected = isBatteryPresetSelected(preset)
+                    Button(label) {
+                        if let pct = preset {
+                            engine.useBatteryLimit = true
+                            engine.minBatteryPercent = pct
+                        } else {
+                            engine.useBatteryLimit = false
+                        }
+                    }
+                    .buttonStyle(SelectableButtonStyle(isSelected: selected))
+                }
             }
 
             if engine.useBatteryLimit {
-                Slider(
-                    value: Binding(
-                        get: { Double(engine.minBatteryPercent) },
-                        set: { engine.minBatteryPercent = Int($0.rounded()) }
-                    ),
-                    in: 5...90,
-                    step: 5
-                )
-                .controlSize(.small)
-
-                HStack(spacing: 6) {
-                    ForEach(batteryPresets, id: \.self) { pct in
-                        let selected = (engine.minBatteryPercent == pct)
-                        Button(action: {
-                            engine.minBatteryPercent = pct
-                        }) {
-                            Text("\(pct)%")
-                                .font(.system(size: 11, weight: selected ? .semibold : .regular, design: .monospaced))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 4)
-                                .foregroundColor(selected ? .white : .primary)
-                                .background(selected ? Color.accentColor : Color.primary.opacity(0.06))
-                                .cornerRadius(5)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
                 if engine.power.hasBattery && !engine.power.isOnACPower && engine.power.batteryPercentage <= engine.minBatteryPercent {
-                    Text("⚠️ 当前电池电量（\(engine.power.batteryPercentage)%）已低于或等于设定下限（\(engine.minBatteryPercent)%）")
-                        .font(.system(size: 10))
+                    Text("当前电池电量 \(engine.power.batteryPercentage)% 已不高于设定下限 \(engine.minBatteryPercent)%")
+                        .font(.system(size: 10.5))
                         .foregroundColor(.orange)
                 } else {
-                    Text("使用电池供电且电量降至 \(engine.minBatteryPercent)% 时自动结束；合盖状态下将立即进入休眠。")
-                        .font(.system(size: 10))
+                    Text("电池放电至 \(engine.minBatteryPercent)% 时自动结束，合盖状态下将立即休眠")
+                        .font(.system(size: 10.5))
                         .foregroundColor(.secondary)
                 }
             }
         }
         .padding(10)
-        .background(Color.primary.opacity(0.035))
-        .cornerRadius(9)
+        .background(sectionBackground)
     }
 
-    // MARK: - Footer Options
+    // MARK: - Footer Preferences & System Buttons (纯按钮)
 
     private var footerSection: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Toggle("菜单栏显示倒计时", isOn: $engine.showStatusInMenuBar)
-                    .font(.system(size: 11))
-                    .controlSize(.small)
+            HStack(spacing: 6) {
+                Button("顶栏计时: \(engine.showStatusInMenuBar ? "开" : "关")") {
+                    engine.showStatusInMenuBar.toggle()
+                }
+                .buttonStyle(SelectableButtonStyle(isSelected: engine.showStatusInMenuBar, prominentSelection: false, fontSize: 10.5))
 
-                Spacer()
+                Button("随 Orca 退出: \(engine.followOrcaProcess ? "开" : "关")") {
+                    engine.followOrcaProcess.toggle()
+                }
+                .buttonStyle(SelectableButtonStyle(isSelected: engine.followOrcaProcess, prominentSelection: false, fontSize: 10.5))
 
-                Toggle("跟随 Orca 退出", isOn: $engine.followOrcaProcess)
-                    .font(.system(size: 11))
-                    .controlSize(.small)
+                Button("开机自启: \(engine.launchAtLogin ? "开" : "关")") {
+                    engine.setLaunchAtLogin(!engine.launchAtLogin)
+                }
+                .buttonStyle(SelectableButtonStyle(isSelected: engine.launchAtLogin, prominentSelection: false, fontSize: 10.5))
             }
 
-            Divider()
+            HStack(spacing: 6) {
+                Button("后台权限设置") {
+                    engine.openLoginItemsSettings()
+                }
+                .buttonStyle(CompactActionButtonStyle())
 
-            HStack {
-                Toggle(
-                    "开机自动启动",
-                    isOn: Binding(
-                        get: { engine.launchAtLogin },
-                        set: { engine.setLaunchAtLogin($0) }
-                    )
-                )
-                .font(.system(size: 11))
-                .controlSize(.small)
+                if engine.daemonState != .notRegistered {
+                    Button("撤销授权") {
+                        engine.uninstallHelper()
+                    }
+                    .buttonStyle(CompactActionButtonStyle())
+                }
 
                 Spacer()
 
-                Menu {
-                    Button("打开系统后台项设置...") {
-                        engine.openLoginItemsSettings()
-                    }
-                    if engine.daemonState != .notRegistered {
-                        Button("取消合盖后台服务授权") {
-                            engine.uninstallHelper()
-                        }
-                    }
-                    Divider()
-                    Button("退出不眠守护") {
-                        engine.handleAppTermination()
-                        NSApplication.shared.terminate(nil)
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "ellipsis.circle")
-                        Text("更多")
-                    }
-                    .font(.system(size: 11))
+                Button("退出程序") {
+                    engine.handleAppTermination()
+                    NSApplication.shared.terminate(nil)
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                .buttonStyle(CompactActionButtonStyle())
             }
         }
-        .padding(.horizontal, 4)
     }
 
-    // MARK: - Helpers
+    // MARK: - Shared Styling & Computed Helpers
 
-    private var activeTitleText: String {
-        if engine.isActive {
-            return "正在守护运行中"
+    private var sectionBackground: some View {
+        RoundedRectangle(cornerRadius: 9)
+            .fill(Color.primary.opacity(0.03))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+            )
+    }
+
+    private var primaryActionTitle: String {
+        if engine.daemonState == .startingDaemon && engine.pendingActivateAfterApproval {
+            return "后台服务启动中..."
         }
-        if engine.pendingActivateAfterApproval {
-            return "等待系统设置指纹开启后台服务"
+        return engine.isActive ? "停止防休眠" : "开启防休眠"
+    }
+
+    private var powerSummaryText: String {
+        guard engine.power.hasBattery else {
+            return "电源供电"
         }
-        return "当前未开启防休眠"
+        let pct = engine.power.batteryPercentage
+        if engine.power.isOnACPower {
+            return engine.power.isCharging ? "电源充电 \(pct)%" : "电源供电 \(pct)%"
+        }
+        return "电池供电 \(pct)%"
     }
 
     private var activeSummarySubtitle: String {
@@ -513,38 +465,38 @@ struct PopoverView: View {
             conditions.append("倒计时归零")
         }
         if engine.useBatteryLimit {
-            conditions.append("电池降至 \(engine.minBatteryPercent)%")
+            conditions.append("电池 ≤ \(engine.minBatteryPercent)%")
         }
         if engine.followOrcaProcess {
             conditions.append("Orca 退出")
         }
         if conditions.isEmpty {
-            return "将持续保持进程与 Wi-Fi 活跃，直到手动停止。"
+            return "手动停止前将持续保持进程与 Wi-Fi 活跃"
         }
-        return "触发任一条件自动恢复休眠：" + conditions.joined(separator: " / ")
+        return "自动恢复休眠条件：" + conditions.joined(separator: " / ")
     }
 
     private var inactiveSummarySubtitle: String {
+        let lidText = engine.allowLidClosed ? "熄屏 + 合盖" : "仅熄屏"
         let durText = engine.useDurationLimit ? formatDurationChinese(engine.durationMinutes) : "不限时长"
         let battText = engine.useBatteryLimit ? "电量 ≤ \(engine.minBatteryPercent)% 停止" : "不限电量"
-        let lidText = engine.allowLidClosed ? "支持熄屏与合盖" : "仅支持熄屏"
         return "预设：\(lidText) · \(durText) · \(battText)"
     }
 
-    private var powerIconName: String {
-        if engine.power.isOnACPower {
-            return engine.power.isCharging ? "bolt.batteryblock.fill" : "powerplug.fill"
-        }
-        let pct = engine.power.batteryPercentage
-        if pct <= 20 { return "battery.25" }
-        if pct <= 60 { return "battery.50" }
-        if pct <= 85 { return "battery.75" }
-        return "battery.100"
+    private var isShowingCustomDurationBar: Bool {
+        engine.showCustomDuration || (engine.useDurationLimit && !isMatchingAnyStandardPreset)
     }
 
-    private var powerIconColor: Color {
-        if engine.power.isOnACPower { return .green }
-        return engine.power.batteryPercentage <= 20 ? .red : .primary
+    private var formattedCustomHoursMinutes: String {
+        let h = engine.durationMinutes / 60
+        let m = engine.durationMinutes % 60
+        return String(format: "%d 小时 %02d 分", h, m)
+    }
+
+    private func adjustCustomDuration(by deltaMinutes: Int) {
+        engine.useDurationLimit = true
+        let updated = max(5, min(72 * 60, engine.durationMinutes + deltaMinutes))
+        engine.durationMinutes = updated
     }
 
     private func isPresetSelected(_ presetMinutes: Int?) -> Bool {
@@ -570,39 +522,24 @@ struct PopoverView: View {
             engine.durationMinutes = mins
         } else {
             engine.useDurationLimit = false
+            engine.showCustomDuration = false
         }
     }
 
-    private var customHoursBinding: Binding<Int> {
-        Binding(
-            get: { engine.durationMinutes / 60 },
-            set: { newHours in
-                engine.useDurationLimit = true
-                let remMins = engine.durationMinutes % 60
-                let total = newHours * 60 + remMins
-                engine.durationMinutes = max(1, total)
-            }
-        )
-    }
-
-    private var customMinutesBinding: Binding<Int> {
-        Binding(
-            get: { engine.durationMinutes % 60 },
-            set: { newMins in
-                engine.useDurationLimit = true
-                let hrs = engine.durationMinutes / 60
-                let total = hrs * 60 + newMins
-                engine.durationMinutes = max(1, total)
-            }
-        )
+    private func isBatteryPresetSelected(_ preset: Int?) -> Bool {
+        if let pct = preset {
+            return engine.useBatteryLimit && engine.minBatteryPercent == pct
+        } else {
+            return !engine.useBatteryLimit
+        }
     }
 
     private func formatDurationChinese(_ mins: Int) -> String {
         let h = mins / 60
         let m = mins % 60
-        if h > 0 && m > 0 { return "\(h)小时\(m)分" }
-        if h > 0 { return "\(h)小时" }
-        return "\(m)分钟"
+        if h > 0 && m > 0 { return "\(h) 小时 \(m) 分" }
+        if h > 0 { return "\(h) 小时" }
+        return "\(m) 分钟"
     }
 
     private static let shortTimeFormatter: DateFormatter = {
@@ -610,4 +547,146 @@ struct PopoverView: View {
         df.dateFormat = "HH:mm"
         return df
     }()
+}
+
+// MARK: - Pure Text Button Styles
+
+private final class HoverState: ObservableObject {
+    @Published var isHovered: Bool = false
+}
+
+private struct HoverContainer<Content: View>: View {
+    @StateObject private var state = HoverState()
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(state.isHovered)
+            .onHover { hovering in
+                if state.isHovered != hovering {
+                    state.isHovered = hovering
+                }
+            }
+    }
+}
+
+private struct PrimaryActionButtonStyle: ButtonStyle {
+    let isDestructive: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        HoverContainer { isHovered in
+            let baseColor = isDestructive ? Color.red : Color.accentColor
+            let opacity: Double = {
+                if !isEnabled { return 0.5 }
+                if configuration.isPressed { return 0.76 }
+                if isHovered { return 0.92 }
+                return isDestructive ? 0.86 : 1.0
+            }()
+
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(baseColor.opacity(opacity))
+                )
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+private struct SelectableButtonStyle: ButtonStyle {
+    let isSelected: Bool
+    var prominentSelection: Bool = true
+    var fontSize: CGFloat = 11
+
+    func makeBody(configuration: Configuration) -> some View {
+        HoverContainer { isHovered in
+            let fill: Color = {
+                if isSelected {
+                    if prominentSelection {
+                        return Color.accentColor.opacity(configuration.isPressed ? 0.82 : (isHovered ? 0.94 : 1.0))
+                    } else {
+                        return Color.accentColor.opacity(configuration.isPressed ? 0.24 : (isHovered ? 0.20 : 0.14))
+                    }
+                } else {
+                    if configuration.isPressed { return Color.primary.opacity(0.13) }
+                    if isHovered { return Color.primary.opacity(0.09) }
+                    return Color.primary.opacity(0.05)
+                }
+            }()
+
+            let strokeColor: Color = {
+                if isSelected {
+                    return prominentSelection ? Color.clear : Color.accentColor.opacity(0.4)
+                }
+                return Color.primary.opacity(0.08)
+            }()
+
+            let textColor: Color = {
+                if isSelected {
+                    return prominentSelection ? .white : .primary
+                }
+                return .primary
+            }()
+
+            configuration.label
+                .font(.system(
+                    size: fontSize,
+                    weight: isSelected ? .semibold : .regular
+                ))
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundColor(textColor)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5.5)
+                .padding(.horizontal, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(fill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(strokeColor, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+private struct CompactActionButtonStyle: ButtonStyle {
+    var verticalPadding: CGFloat = 4
+    var horizontalPadding: CGFloat = 8
+    var fontSize: CGFloat = 11
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        HoverContainer { isHovered in
+            let fillOpacity: Double = {
+                if !isEnabled { return 0.03 }
+                if configuration.isPressed { return 0.15 }
+                if isHovered { return 0.10 }
+                return 0.055
+            }()
+
+            configuration.label
+                .font(.system(size: fontSize, weight: .medium))
+                .lineLimit(1)
+                .foregroundColor(isEnabled ? .primary : .secondary.opacity(0.5))
+                .padding(.vertical, verticalPadding)
+                .padding(.horizontal, horizontalPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5)
+                        .fill(Color.primary.opacity(fillOpacity))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5.5)
+                        .stroke(Color.primary.opacity(isEnabled ? 0.10 : 0.04), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+    }
 }

@@ -327,29 +327,15 @@ final class KeepAwakeEngine: ObservableObject {
 
     // MARK: - Menu Bar Formatting
 
-    var menuBarTitleText: String {
-        if !isActive {
-            return pendingActivateAfterApproval ? "不眠 · 待授权" : "不眠"
-        }
-        guard showStatusInMenuBar, let badge = menuBarBadgeText else {
-            return "不眠 · 运行中"
-        }
-        return "不眠 · \(badge)"
-    }
-
     var menuBarBadgeText: String? {
         guard isActive, showStatusInMenuBar else { return nil }
-        var parts: [String] = []
         if let rem = remainingSeconds {
-            parts.append(Self.formatCompactCountdown(rem))
+            return Self.formatCompactCountdown(rem)
         }
         if useBatteryLimit && power.hasBattery && !power.isOnACPower {
-            parts.append("≥\(minBatteryPercent)%")
+            return "≥\(minBatteryPercent)%"
         }
-        if parts.isEmpty {
-            return lidProtectionActive ? "合盖" : "熄屏"
-        }
-        return parts.joined(separator: " · ")
+        return nil
     }
 
     static func formatCompactCountdown(_ totalSeconds: Int) -> String {
